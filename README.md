@@ -424,8 +424,10 @@ macOS or Linux:
 ```bash
 cd /path/to/01srp-ai-ema-crossover
 python3 --version
+# Python must be 3.10 or newer. If python3 is 3.9, use python3.11 instead.
 python3 -m venv .venv
 source .venv/bin/activate
+python --version
 pip install --upgrade pip
 pip install -r requirements.txt
 cp .env.example .env
@@ -555,17 +557,27 @@ ssh -i /path/to/LightsailDefaultKey.pem ubuntu@YOUR_LIGHTSAIL_STATIC_IP
 
 The default Ubuntu username is `ubuntu`.
 
-### K4. Prepare Ubuntu
+### K4. Prepare the VM and install Python 3.10+
 
-On the VM:
+This application and current `dhanhq` releases require Python 3.10 or newer. Amazon Linux Lightsail images often provide Python 3.9 as `python3`. That combination fails with `invalid syntax (_super_order.py, line 54)`.
+
+Amazon Linux:
+
+```bash
+python3 --version
+sudo dnf install -y python3.11 python3.11-pip
+python3.11 --version
+```
+
+Ubuntu:
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y python3 python3-venv python3-pip
-python3 --version
+sudo apt-get install -y python3.11 python3.11-venv python3.11-pip
+python3.11 --version
 ```
 
-Python must be 3.10 or newer. If the Ubuntu image is older, install a newer Python before continuing.
+If `python3.11` is unavailable, install another interpreter that is 3.10 or newer and use that binary for the virtualenv.
 
 ### K5. Upload the application
 
@@ -588,8 +600,9 @@ scp -i /path/to/LightsailDefaultKey.pem .env ubuntu@YOUR_LIGHTSAIL_STATIC_IP:/op
 
 ```bash
 cd /opt/ema-crossover
-python3 -m venv .venv
+python3.11 -m venv .venv
 source .venv/bin/activate
+python --version
 pip install --upgrade pip
 pip install -r requirements.txt
 cp -n .env.example .env
@@ -802,6 +815,7 @@ Until those changes exist and a Cloud deploy actually succeeds, treat Dhan Cloud
 | Incorrect positions | Restart reconciliation compares local state with `get_positions()`. Mismatches block new entries. |
 | Application restart | PAPER/LIVE reload `RUNTIME_STATE_PATH`. Confirm the file path is writable. |
 | Dependency installation | Use Python 3.10+, a virtual environment, and `pip install -r requirements.txt`. |
+| `invalid syntax (_super_order.py, line 54)` | The venv is running Python 3.9 or older. Recreate it with Python 3.10+ (`python3.11 -m venv .venv`) and reinstall requirements. |
 | Memory problems | Reduce watchlist size, keep `CANDLE_BUFFER_SIZE` modest, and leave file logs bounded. |
 
 ---
@@ -811,8 +825,9 @@ Until those changes exist and a Cloud deploy actually succeeds, treat Dhan Cloud
 Full local, Lightsail, and Dhan Cloud procedures are in sections J, K, and L. The shortest local start is:
 
 ```bash
-python3 -m venv .venv
+python3.11 -m venv .venv
 source .venv/bin/activate
+python --version
 pip install -r requirements.txt
 cp .env.example .env
 python main.py --validate

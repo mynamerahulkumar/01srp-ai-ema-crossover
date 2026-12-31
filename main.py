@@ -51,6 +51,22 @@ PLACEHOLDER_CREDENTIALS = {
 
 LOGGER = logging.getLogger("ema_crossover")
 SHUTDOWN_REQUESTED = False
+MIN_PYTHON = (3, 10)
+
+
+def require_python() -> None:
+    """Fail fast when the interpreter is older than the DhanHQ SDK supports."""
+
+    if sys.version_info >= MIN_PYTHON:
+        return
+    current = ".".join(str(part) for part in sys.version_info[:3])
+    raise SystemExit(
+        "Python 3.10 or newer is required. "
+        f"Current interpreter is {current} ({sys.executable}). "
+        "The installed dhanhq SDK uses match/case syntax and cannot import on older Python. "
+        "On Amazon Linux Lightsail install Python 3.11, recreate the virtualenv with "
+        "`python3.11 -m venv .venv`, then reinstall requirements."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2579,6 +2595,7 @@ def run_paper_or_live(
 
 
 def main() -> int:
+    require_python()
     try:
         cfg = load_config()
     except ConfigError as exc:
@@ -2588,6 +2605,7 @@ def main() -> int:
     setup_logging(cfg)
     install_signal_handlers()
     LOGGER.info("Application startup")
+    LOGGER.info("Python interpreter: %s", sys.version.split()[0])
     LOGGER.info("Trading mode: %s", cfg.trading_mode)
     print(configuration_summary(cfg))
 
