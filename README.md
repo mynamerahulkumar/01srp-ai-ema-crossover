@@ -8,6 +8,8 @@ This README is the operating guide. It also contains a complete copy of the stra
 
 Backtest, paper, and live results are **not claimed** here. Those checks are reported only after they are actually run.
 
+Run this application locally or on an AWS Lightsail VM. Dhan Cloud can host custom Python strategies, but this `.env` application cannot be deployed there unchanged; see the Dhan Cloud section below.
+
 ---
 
 ## A. Project overview
@@ -396,66 +398,258 @@ Access tokens currently expire after 24 hours. Renew the token on Dhan and resta
 
 ---
 
-## J. AWS Linux VM deployment
+## J. Run locally, step by step
 
-These steps assume a fresh Ubuntu VM. They do not use Dhan Cloud.
+Use this path for development, validation, BACKTEST, and PAPER on your own computer. LIVE from a laptop is possible only if that machine's public IP is whitelisted on Dhan and stays stable.
 
-1. Create a small Linux VM with about 1 GB RAM and a static public IP if you intend to place LIVE orders.
-2. Connect:
+### J1. Prerequisites
+
+1. Python 3.10 or newer.
+2. A Dhan account with DhanHQ API access.
+3. An active Data API plan if you will fetch history, quotes, or run PAPER/BACKTEST.
+4. For LIVE only: static IP whitelisting on the Dhan account.
+
+Generate credentials on [web.dhan.co](https://web.dhan.co):
+
+1. Log in.
+2. Open **Profile → Trading & Data APIs**.
+3. Confirm the Data API plan is active if you need market data.
+4. Generate an access token. Current Dhan documentation states that this token is valid for 24 hours.
+5. Copy the Client ID and access token into `.env` only. Do not paste them into chat or commit them.
+
+### J2. Install
+
+macOS or Linux:
 
 ```bash
-ssh ubuntu@YOUR_VM_PUBLIC_IP
-```
-
-3. Install system packages:
-
-```bash
-sudo apt-get update
-sudo apt-get install -y python3 python3-venv python3-pip
-```
-
-4. Confirm Python 3.10 or newer:
-
-```bash
+cd /path/to/01srp-ai-ema-crossover
 python3 --version
-```
-
-5. Upload the four files (`main.py`, `.env`, `requirements.txt`, `README.md`) to a directory such as `/opt/ema-crossover`.
-6. Create a virtual environment:
-
-```bash
-cd /opt/ema-crossover
 python3 -m venv .venv
-```
-
-7. Activate it:
-
-```bash
 source .venv/bin/activate
-```
-
-8. Install requirements:
-
-```bash
+pip install --upgrade pip
 pip install -r requirements.txt
-```
-
-9. Edit `.env` securely. Keep `TRADING_MODE=PAPER` until validation is complete. Restrict file permissions:
-
-```bash
+cp .env.example .env
 chmod 600 .env
 ```
 
-10. Validate configuration:
+Windows PowerShell:
+
+```powershell
+cd C:\path\to\01srp-ai-ema-crossover
+python --version
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install --upgrade pip
+pip install -r requirements.txt
+copy .env.example .env
+```
+
+### J3. Configure `.env`
+
+1. Open `.env`.
+2. Set `DHAN_CLIENT_ID` and `DHAN_ACCESS_TOKEN` to your real values.
+3. Keep `TRADING_MODE=PAPER` until BACKTEST and PAPER have been reviewed.
+4. Set `STOCK_WATCHLIST` or `WATCHLIST_TYPE`.
+5. Leave `LIVE_TRADING_CONFIRMATION=NO` until you intentionally enable LIVE.
+6. Save the file.
+
+### J4. Validate
 
 ```bash
 python main.py --validate
 ```
 
-11. Run a backtest after setting `TRADING_MODE=BACKTEST`.
-12. Run PAPER mode during market hours.
-13. Enable LIVE only after PAPER review, static IP setup, and the three LIVE confirmations.
-14. Optional systemd unit `/etc/systemd/system/ema-crossover.service`:
+This loads `.env`, checks required settings, and exits without trading. If credentials are still placeholders, instrument resolution is skipped.
+
+### J5. Backtest
+
+1. Set `TRADING_MODE=BACKTEST` in `.env`.
+2. Set `BACKTEST_START_DATE` and `BACKTEST_END_DATE`.
+3. Run:
+
+```bash
+python main.py
+```
+
+4. Read the printed report. Runtime files are written under `RUNTIME_DIR`.
+
+### J6. Paper trade
+
+1. Set `TRADING_MODE=PAPER`.
+2. Run during NSE market hours:
+
+```bash
+python main.py
+```
+
+3. Confirm the startup banner: `PAPER MODE - NO REAL ORDERS WILL BE PLACED`.
+4. Stop with `Ctrl+C`. PAPER state is saved to `RUNTIME_STATE_PATH`.
+
+### J7. Live trade locally
+
+Live trading can lose money. Do this only after BACKTEST and PAPER review.
+
+1. Whitelist this computer's public IP on Dhan if it is static.
+2. Set `TRADING_MODE=LIVE`.
+3. Set `LIVE_TRADING_CONFIRMATION=YES`.
+4. Run from an interactive terminal:
+
+```bash
+python main.py
+```
+
+5. Type `LIVE` when prompted.
+6. Watch order and position logs. Stop with `Ctrl+C`. Open positions are not automatically flattened by shutdown; manage them explicitly.
+
+### J8. Stop, restart, and update locally
+
+- Stop: `Ctrl+C` in the terminal running the app.
+- Restart: activate `.venv` again and run `python main.py`.
+- Update: pull or replace the source files, keep `.env`, reinstall requirements if needed, then validate again.
+
+---
+
+## K. AWS Lightsail VM deployment, step by step
+
+Use Lightsail when the application must stay running during market hours. These steps follow the current Lightsail console flow: create an Ubuntu instance, attach a static IP, connect over SSH, then install the application.
+
+### K1. Create the Lightsail instance
+
+1. Sign in to the Lightsail console: [https://lightsail.aws.amazon.com/](https://lightsail.aws.amazon.com/).
+2. Choose **Create instance**.
+3. Select an AWS Region. A region close to India reduces latency, but any region works if the static IP is later whitelisted on Dhan.
+4. Choose **Linux/Unix**.
+5. Choose **OS Only**, then **Ubuntu**.
+6. Choose a plan with at least 1 GB RAM. 1 GB is the minimum target for this single-process app; 2 GB is more comfortable.
+7. Name the instance, for example `ema-crossover`.
+8. Choose **Create instance**.
+9. Wait until the instance state is **Running**.
+
+### K2. Attach a static IP
+
+The default Lightsail public IP changes when the instance is stopped and started. LIVE order APIs need a stable whitelisted IP.
+
+1. In the Lightsail console, open **Networking**.
+2. Choose **Create static IP**.
+3. Select the same Region as the instance.
+4. Attach the static IP to the `ema-crossover` instance.
+5. Name the static IP and choose **Create**.
+6. Note the static IP address. You will use it for SSH and for Dhan IP whitelisting.
+
+### K3. Connect over SSH
+
+Browser method:
+
+1. Open the instance page.
+2. Choose **Connect using SSH**.
+
+Local terminal method on macOS or Linux:
+
+1. Download the SSH private key for the instance Region from Lightsail **Account → SSH keys** if you used the default key.
+2. Restrict the key and connect:
+
+```bash
+chmod 400 /path/to/LightsailDefaultKey.pem
+ssh -i /path/to/LightsailDefaultKey.pem ubuntu@YOUR_LIGHTSAIL_STATIC_IP
+```
+
+The default Ubuntu username is `ubuntu`.
+
+### K4. Prepare Ubuntu
+
+On the VM:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y python3 python3-venv python3-pip
+python3 --version
+```
+
+Python must be 3.10 or newer. If the Ubuntu image is older, install a newer Python before continuing.
+
+### K5. Upload the application
+
+From your local computer, copy the project files. Do not copy a local `.env` that already contains secrets if you prefer to create `.env` on the VM.
+
+```bash
+ssh -i /path/to/LightsailDefaultKey.pem ubuntu@YOUR_LIGHTSAIL_STATIC_IP "mkdir -p /opt/ema-crossover"
+scp -i /path/to/LightsailDefaultKey.pem \
+  main.py requirements.txt README.md .env.example \
+  ubuntu@YOUR_LIGHTSAIL_STATIC_IP:/opt/ema-crossover/
+```
+
+If you already created a local `.env`, you may copy it separately and then lock it down:
+
+```bash
+scp -i /path/to/LightsailDefaultKey.pem .env ubuntu@YOUR_LIGHTSAIL_STATIC_IP:/opt/ema-crossover/.env
+```
+
+### K6. Install and configure on the VM
+
+```bash
+cd /opt/ema-crossover
+python3 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
+cp -n .env.example .env
+chmod 600 .env
+nano .env
+```
+
+In `.env`:
+
+1. Set real `DHAN_CLIENT_ID` and `DHAN_ACCESS_TOKEN`.
+2. Keep `TRADING_MODE=PAPER` first.
+3. Set `RUNTIME_DIR`, `RUNTIME_STATE_PATH`, and `LOG_FILE_PATH` to paths under `/opt/ema-crossover/runtime` if you want state to survive in the project directory, for example:
+
+```env
+RUNTIME_DIR=/opt/ema-crossover/runtime
+RUNTIME_STATE_PATH=/opt/ema-crossover/runtime/state.json
+LOG_FILE_PATH=/opt/ema-crossover/runtime/ema_crossover.log
+```
+
+4. Save the file.
+
+### K7. Validate, backtest, then paper trade
+
+```bash
+cd /opt/ema-crossover
+source .venv/bin/activate
+python main.py --validate
+```
+
+Then set `TRADING_MODE=BACKTEST` and run `python main.py`. After reviewing the report, set `TRADING_MODE=PAPER` and run `python main.py` during market hours.
+
+### K8. Whitelist the Lightsail IP before LIVE
+
+1. Copy the Lightsail static IP.
+2. On [web.dhan.co](https://web.dhan.co), open the DhanHQ API / static IP settings and whitelist that IP.
+3. Confirm the Data API plan is active.
+4. Generate a fresh access token if the current one is near expiry.
+
+### K9. Enable LIVE on Lightsail
+
+LIVE requires an interactive terminal confirmation. Start it over SSH, not from an unattended boot script.
+
+1. SSH into the VM.
+2. Edit `.env`: set `TRADING_MODE=LIVE` and `LIVE_TRADING_CONFIRMATION=YES`.
+3. Run:
+
+```bash
+cd /opt/ema-crossover
+source .venv/bin/activate
+python main.py
+```
+
+4. Type `LIVE` when prompted.
+5. Keep the SSH session open, or use a terminal multiplexer such as `tmux` if it is installed. Do not assume a closed laptop will keep an ordinary SSH process alive.
+
+### K10. Optional systemd service for PAPER or BACKTEST
+
+LIVE needs a TTY confirmation, so do not start LIVE from this unattended unit.
+
+Create `/etc/systemd/system/ema-crossover.service`:
 
 ```ini
 [Unit]
@@ -475,68 +669,124 @@ RestartSec=10
 WantedBy=multi-user.target
 ```
 
-LIVE requires an interactive TTY confirmation, so do not start LIVE from an unattended systemd unit. PAPER and BACKTEST can run under systemd.
-
-15. Start:
+Start:
 
 ```bash
 sudo systemctl daemon-reload
 sudo systemctl enable --now ema-crossover.service
 ```
 
-16. Stop:
+Stop:
 
 ```bash
 sudo systemctl stop ema-crossover.service
 ```
 
-17. Restart:
+Restart:
 
 ```bash
 sudo systemctl restart ema-crossover.service
 ```
 
-18. View logs:
+View logs:
 
 ```bash
 journalctl -u ema-crossover.service -f
 ```
 
-If file logging is enabled, also inspect `LOG_FILE_PATH`.
-
-19. Check service status:
+Check status:
 
 ```bash
 sudo systemctl status ema-crossover.service
 ```
 
-20. Monitor CPU and RAM:
+Monitor CPU and RAM:
 
 ```bash
 top
 free -m
 ```
 
-21. Update: stop the service, replace the four files, keep `.env`, reinstall requirements if needed, validate, then start again.
-22. After a VM restart, confirm the service is running, inspect recovered PAPER/LIVE state, and reconcile positions before allowing new LIVE entries.
+### K11. Update and recover after a reboot
+
+1. Stop the service or the foreground process.
+2. Upload the new `main.py`, `requirements.txt`, and `README.md`.
+3. Keep the existing `.env`.
+4. Reinstall requirements if `requirements.txt` changed.
+5. Run `python main.py --validate`.
+6. Start PAPER or BACKTEST again.
+7. After a VM reboot, confirm the static IP is still attached, confirm the service or process is running, and inspect recovered PAPER/LIVE state before allowing new LIVE entries.
 
 ---
 
-## K. Dhan Cloud verification
+## L. Dhan Cloud, step by step
 
-Current Dhan documentation states that Dhan Cloud can deploy and schedule custom Python strategies, accept `requirements.txt`, and inject credentials through its Variables system.
+Current Dhan Cloud documentation says you can deploy, run, and schedule custom Python strategies at [https://cloud.dhanhq.co](https://cloud.dhanhq.co). The documented flow is: sign in, connect the Dhan account, create a strategy in the Code Editor, add Dependencies, use Variables, Save, Deploy, then watch Terminal and Runs & Logs.
 
-This four-file `.env` application is **not** a drop-in Dhan Cloud deployment:
+This application, as currently written, **cannot be deployed to Dhan Cloud unchanged**. Current Cloud docs state that the scanner blocks:
 
-- Cloud currently documents that `os.getenv()` is blocked and that Variables must be referenced as `{{VAR_NAME}}`.
-- Cloud currently documents that the container filesystem is not writable, so this application's `.env` loading, rotating logs, and runtime state files cannot run unchanged.
-- Cloud currently documents no persistent local storage between runs.
+- `os.getenv()` — this app reads every setting through `os.getenv()` / `python-dotenv`
+- `os.path` and filesystem operations — this app uses `pathlib` for logs, state, and the kill-switch file
+- writing files — this app writes rotating logs, PAPER/LIVE state, and backtest reports
 
-AWS Linux VM deployment is the practical path for this application as specified. Do not assume SSH access or extra Cloud console features beyond the current Dhan Cloud documentation.
+Cloud also documents that `{{CLIENT_ID}}` and `{{ACCESS_TOKEN}}` must be used instead of environment variables, and that there is no persistent local filesystem between runs. Because of those documented restrictions, do not upload the current `main.py` and expect it to start.
+
+Use local or Lightsail for this application. The Cloud steps below are the official documented procedure for a Cloud-compatible strategy, and the checklist of changes that would be required before this app could be considered for Cloud.
+
+### L1. Documented Dhan Cloud setup
+
+1. Open [https://cloud.dhanhq.co](https://cloud.dhanhq.co) and sign in or create an account.
+2. Connect your Dhan trading account in the portal. Current docs state that connecting the account does not by itself authorize Cloud to place orders.
+3. Open **Global Variables** from the profile menu. Current docs state that `CLIENT_ID` and `ACCESS_TOKEN` are added automatically and auto-synced when you sign in.
+4. Open **Code Editor** from the sidebar and create or name a strategy.
+5. Add strategy files in the Explorer. Cloud supports single-file and multi-file Python projects.
+6. In code, reference credentials only as Variables:
+
+```python
+client_id = "{{CLIENT_ID}}"
+access_token = "{{ACCESS_TOKEN}}"
+```
+
+7. Open the **Dependencies** tab and add every required package, including `dhanhq`. Current docs say versions should be specified, for example:
+
+```text
+dhanhq==2.2.0
+python-dotenv==1.0.1
+pandas==2.2.3
+```
+
+Use versions that you have actually installed and tested. Cloud installs packages from PyPI on each deployment and rejects packages with known advisories.
+
+8. Current docs show compute as **1 vCPU** and **3 GB RAM**. There is no separate tier to select.
+9. Click **Save**, then choose **Save as new version** or **Update current version**.
+10. Click **Deploy**. Cloud runs a mandatory code scan first. Any scanner flag blocks deployment.
+11. Watch live output in the **Terminal**.
+12. Use **Strategy Dashboard** to **Run** the strategy now or schedule it, for example on weekdays during market hours.
+13. Use **Runs & Logs** to inspect later output.
+
+### L2. What would have to change before this app could run on Cloud
+
+Do not treat the following as already implemented. They are the documented Cloud constraints mapped onto this application:
+
+1. Replace `.env` / `os.getenv()` loading with Cloud `{{VARIABLE}}` substitution for every setting.
+2. Remove filesystem reads and writes: no `.env` file, no `pathlib` state file, no rotating log file, no kill-switch file.
+3. Keep PAPER/LIVE state in memory, or send it to an external store over HTTP. Current Cloud docs say local state is lost when a run ends.
+4. Log with `print()` so output appears in Terminal and Runs & Logs.
+5. Keep a `time.sleep()` in the main loop. Cloud docs warn that an unthrottled loop can be terminated.
+6. Re-check LIVE confirmation. This app currently requires typing `LIVE` in an interactive terminal; Cloud runs are started from the dashboard.
+7. Re-scan the adapted code. If the scanner flags `os.getenv`, filesystem access, hardcoded credentials, or an unthrottled loop, deployment will fail.
+
+Until those changes exist and a Cloud deploy actually succeeds, treat Dhan Cloud execution of this application as **NOT TESTED** and unsupported.
+
+### L3. Practical recommendation
+
+- Local: use for install, `--validate`, BACKTEST, and short PAPER sessions.
+- AWS Lightsail: use for all-day PAPER or confirmed LIVE, with a static IP whitelisted on Dhan.
+- Dhan Cloud: use only after a Cloud-compatible rewrite that satisfies the current scanner and Variables rules.
 
 ---
 
-## L. Troubleshooting
+## M. Troubleshooting
 
 | Problem | What to check |
 |---|---|
@@ -556,7 +806,9 @@ AWS Linux VM deployment is the practical path for this application as specified.
 
 ---
 
-## Installation
+## Installation summary
+
+Full local, Lightsail, and Dhan Cloud procedures are in sections J, K, and L. The shortest local start is:
 
 ```bash
 python3 -m venv .venv
@@ -1535,4 +1787,7 @@ Do not claim that the application has been tested against live trading unless it
 Prioritize capital protection, correct calculations, execution safety, configuration flexibility, low memory consumption and maintainable code.
 
 create env.example with env exact values without api keys and secret values 
+add gitignore file
+
+readme should have also all the step for running in local , aws lightsail vm or dhan cloud step by step 
 ```

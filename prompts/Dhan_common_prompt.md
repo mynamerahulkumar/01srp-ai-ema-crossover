@@ -928,5 +928,5 @@ Prioritize capital protection, correct calculations, execution safety, configura
 
 create env.example with env exact values without api keys and secret values 
 add gitignore file
-
+env.example should be commited in github don't add in gitignore
 readme should have also all the step for running in local , aws lightsail vm or dhan cloud step by step 
