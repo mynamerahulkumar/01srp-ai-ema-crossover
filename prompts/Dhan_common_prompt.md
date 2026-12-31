@@ -65,6 +65,8 @@ Mandatory instructions:
 
 Use only documented and verified DhanHQ SDK methods.
 
+Verify the installed SDK's real Python requirement from the package metadata or a successful import. Do not trust an older skill note such as Python 3.8+ if the current `dhanhq` package requires Python 3.10 or newer. Import `dhanhq` on the same interpreter that will run the application.
+
 Never invent API endpoints, SDK functions, order types, parameters or broker features.
 
 If a required feature is unavailable, explain the limitation and implement a safe alternative where possible.
@@ -97,7 +99,16 @@ Create exactly these four deliverable files in the current project directory:
 - Instrument settings, including user-selected stock symbols or option underlyings.
 - Execution settings.
 
-Never print, log, commit, expose or include actual credentials in README examples. Use placeholder values in documentation. Add `.env` to `.gitignore` guidance, but do not create a fifth file; the user must configure Git to ignore `.env` or exclude it before committing. If the four-file constraint prevents a `.gitignore`, explicitly warn the user not to commit `.env`.
+Never print, log, commit, expose or include actual credentials in README examples. Use placeholder values in documentation. Also create `.env.example` with the same keys as `.env` and placeholder credentials, plus `.gitignore` that ignores `.env` and runtime artifacts. Do not add `.env.example` to `.gitignore`. `.env.example` must be committed.
+
+**5. stop.py**
+- Stop only this strategy's `main.py`.
+- Read this project's PID file from its own `RUNTIME_DIR`.
+- Verify the live process command line contains this folder's absolute `main.py` path.
+- Send `SIGTERM` so the application can shut down gracefully.
+- Do not use `pkill`, `killall`, or a bare `main.py` name match.
+- Do not stop another strategy running in another folder.
+- Do not flatten positions unless the strategy-specific prompt requires it.
 
 **3. requirements.txt**
 - Only necessary Python dependencies.
@@ -116,7 +127,7 @@ Never print, log, commit, expose or include actual credentials in README example
 - AWS deployment instructions.
 - Troubleshooting.
 
-Do not create any additional source, configuration, test or script files or folders. Runtime-generated logs or state must not be silently added to the project root. If persistence is required, make its path configurable and explain that the application will create runtime data only when started; do not confuse runtime artifacts with the four deliverable files. If the execution environment cannot safely persist state without an additional file, explain the trade-off and fail safely rather than violating the deliverable constraint.
+Do not create any additional source, configuration, test or script files or folders beyond the four core files plus `.env.example`, `.gitignore` and `stop.py`. Runtime-generated logs or state must not be silently added to the project root. If persistence is required, make its path configurable and explain that the application will create runtime data only when started; do not confuse runtime artifacts with the deliverable files. If the execution environment cannot safely persist state without an additional file, explain the trade-off and fail safely rather than violating the deliverable constraint.
 
 Do not create a GitHub repository or assume a repository name.
 
@@ -199,6 +210,8 @@ MAX_INSTRUMENTS_TO_SCAN=20
 These are illustrative settings, not universal broker-valid values. Include only the variables relevant to the particular strategy in that application's `.env`; document every included variable and its accepted values.
 
 Validate every selected instrument against current, verified Dhan instrument data before requesting market data or placing an order. Resolve the current security ID, exchange segment, instrument type, expiry, strike, option type, lot size and tick size from verified instrument data. Never hardcode or guess security IDs, lot sizes, strikes, expiry dates or symbol formats.
+
+Dhan compact-master `SEM_TICK_SIZE` values such as `5.0` and `10.0` are stored in paise. Convert those values to rupees before tick rounding or LIMIT-price construction. If using `dhanhq.fetch_security_list()`, write or cache the downloaded CSV outside the project root. Do not leave `security_id_list.csv` in the project directory. An SDK import or syntax failure is fatal. Do not treat it as a recoverable security-master warning and continue.
 
 For AUTO selection, scan only the configured eligible universe, apply the strategy's filters, and display the selected instruments before trading. Never silently expand the universe or select instruments outside the user's configured scope. MANUAL selection is the default.
 
@@ -530,16 +543,17 @@ Treat the underlying's candles and the option contract's quote/candle data as di
 
 At application startup:
 
-1. Load `.env`.
-2. Validate all required parameters.
-3. Validate numeric ranges.
-4. Validate indicator settings.
-5. Validate trading mode.
-6. Validate instruments.
-7. Validate capital and risk limits.
-8. Validate Dhan credentials when broker connectivity is required.
-9. Validate the LIVE confirmation setting.
-10. Display a configuration summary.
+1. Check `sys.version_info` before importing DhanHQ. If Python is older than 3.10, exit immediately with a clear message that names the current interpreter and tells the user to recreate the virtual environment with `python3.11 -m venv .venv`. Do not continue into SDK import on an unsupported interpreter.
+2. Load `.env`.
+3. Validate all required parameters.
+4. Validate numeric ranges.
+5. Validate indicator settings.
+6. Validate trading mode.
+7. Validate instruments.
+8. Validate capital and risk limits.
+9. Validate Dhan credentials when broker connectivity is required.
+10. Validate the LIVE confirmation setting.
+11. Display a configuration summary, including the Python interpreter version.
 
 Never display API access tokens or sensitive credentials.
 
@@ -576,6 +590,7 @@ Requirements:
 - Make the log destination configurable; do not write logs into `.env` or overwrite source files.
 - Provide clear error messages.
 - Use graceful shutdown on SIGINT and SIGTERM.
+- Write a project-specific PID file under this application's own `RUNTIME_DIR` while `main.py` is running, and remove it on clean exit. If a live process already owns that PID file, refuse to start a second copy of this strategy.
 
 # 13. LOW-MEMORY ARCHITECTURE
 
@@ -585,7 +600,7 @@ Target memory usage below 500–600 MB wherever practical.
 
 Requirements:
 
-- Python 3.10 or newer.
+- Python 3.10 or newer. Do not assume `python3` is new enough. On Amazon Linux Lightsail, `python3` is often 3.9; install Python 3.11 and create the virtual environment with that binary. `requirements.txt` must be installable on Python 3.10+.
 - Single-process architecture.
 - No multiprocessing.
 - No heavy frameworks.
@@ -735,7 +750,7 @@ Include:
 2. Connect using SSH.
 3. Install system dependencies.
 4. Install Python 3.10 or newer.
-5. Upload the four required files.
+5. Upload the required application files, including `.env.example`, `.gitignore` and `stop.py`. Do not upload a real `.env` unless the user chooses to copy it separately.
 6. Create a Python virtual environment.
 7. Activate the environment.
 8. Install requirements.
@@ -746,7 +761,7 @@ Include:
 13. Enable LIVE mode only after validation.
 14. Configure systemd.
 15. Start the application.
-16. Stop the application.
+16. Stop the application with `python stop.py` from that strategy folder.
 17. Restart the application.
 18. View logs.
 19. Check service status.
@@ -756,6 +771,10 @@ Include:
 
 Use actual commands and explain each step.
 
+Document both Ubuntu (`ubuntu`, `apt`) and Amazon Linux (`ec2-user`, `dnf`). SSH, upload and run commands must use the actual OS user. If `python3 --version` is 3.9, install Python 3.11 and create the virtual environment with `python3.11 -m venv .venv`. Do not start LIVE on the VM until local `--validate` has succeeded on Python 3.10 or newer.
+
+README must also include complete step-by-step AWS Lightsail instructions, not only a generic Linux VM outline. Those Lightsail steps must cover instance creation, static IP, SSH with the actual OS user, Python 3.11 virtualenv, upload, `.env` configuration, `--validate`, BACKTEST, PAPER, LIVE confirmation, start, stop with `python stop.py`, restart, logs and reboot recovery. Keep the existing local and Dhan Cloud README requirements.
+
 ## K. Dhan Cloud Verification
 
 Do not assume Dhan Cloud supports arbitrary Python applications or custom deployment.
@@ -763,6 +782,8 @@ Do not assume Dhan Cloud supports arbitrary Python applications or custom deploy
 Verify currently documented capabilities.
 
 If custom Python application deployment is unsupported, clearly state this and provide AWS Linux VM deployment as the practical alternative.
+
+If the generated application uses `.env`, `os.getenv()`, filesystem paths or file writes, README must say it cannot be deployed to Dhan Cloud unchanged, list the documented scanner blocks, and still include the official Cloud steps. Do not claim Cloud support unless a Cloud deploy was actually done.
 
 Never invent cloud-console features, SSH access or deployment functionality.
 
@@ -783,6 +804,13 @@ Include solutions for:
 - Application restart.
 - Dependency installation.
 - Memory problems.
+- `invalid syntax (_super_order.py, line 54)` caused by a Python 3.9 virtual environment.
+- SDK security-master fetch failed because `dhanhq` could not import.
+- LIMIT prices rejected because tick size was left in paise.
+- Leftover `security_id_list.csv` in the project root.
+- Wrong Lightsail SSH user (`ubuntu` versus `ec2-user`).
+- `python stop.py` reports that this strategy is not running.
+- A stop command would affect another strategy running in another folder.
 
 # 16. MARKET SESSION, TIMEZONE AND DATA INTEGRITY
 
@@ -840,8 +868,11 @@ At minimum, review:
 - PAPER/BACKTEST isolation from real order methods.
 - LIVE confirmation and kill-switch behavior.
 - Data staleness and market-session handling.
+- Local `--validate` on Python 3.10 or newer before any VM run.
+- Compact-master tick-size conversion from paise to rupees.
+- No instrument CSV written into the project root.
 
-For BACKTEST and PAPER, prove by code-path review that real order-placement methods cannot be called. If a test cannot be run because a required dependency, credential, broker permission or dataset is missing, report it as NOT TESTED rather than PASS.
+For BACKTEST and PAPER, prove by code-path review that real order-placement methods cannot be called. If a test cannot be run because a required dependency, credential, broker permission or dataset is missing, report it as NOT TESTED rather than PASS. Do not start LIVE on Lightsail until that local validation has passed. Do not place live orders during testing.
 
 # 20. DEVELOPMENT WORKFLOW
 
@@ -863,7 +894,7 @@ Follow this sequence.
 - Plan three execution modes.
 
 ## Phase 3: Implement
-- Create exactly four files.
+- Create the four core files plus `.env.example`, `.gitignore` and `stop.py`.
 - Implement complete strategy logic.
 - Implement BACKTEST, PAPER and LIVE.
 - Implement configuration validation.
@@ -894,6 +925,8 @@ Run syntax checks and safe validation.
 
 Do not place live orders during testing.
 
+Run local `--validate` on Python 3.10 or newer before any VM run. Confirm tick conversion from paise to rupees. Confirm no instrument CSV is written into the project root. Do not start LIVE on Lightsail until that local validation has passed.
+
 Verify that:
 
 - BACKTEST never places broker orders.
@@ -905,7 +938,7 @@ Verify that:
 
 Finally, show:
 
-1. The four generated files.
+1. The generated files, including `.env.example`, `.gitignore` and `stop.py`.
 2. What each file contains.
 3. Installation commands.
 4. Backtest command.
@@ -929,4 +962,5 @@ Prioritize capital protection, correct calculations, execution safety, configura
 create env.example with env exact values without api keys and secret values 
 add gitignore file
 env.example should be commited in github don't add in gitignore
-readme should have also all the step for running in local , aws lightsail vm or dhan cloud step by step 
+readme should have also all the step for running in local , aws lightsail vm or dhan cloud step by step
+create stop.py which can stop this algo strategy only which run on main.py there could also another strategy running in another folder 

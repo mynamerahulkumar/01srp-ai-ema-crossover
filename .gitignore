@@ -13,6 +13,7 @@ venv/
 
 # Runtime artifacts
 *.log
+*.pid
 security_id_list.csv
 
 # OS / editor

@@ -52,6 +52,8 @@ PLACEHOLDER_CREDENTIALS = {
 LOGGER = logging.getLogger("ema_crossover")
 SHUTDOWN_REQUESTED = False
 MIN_PYTHON = (3, 10)
+PROJECT_MAIN = Path(__file__).resolve()
+PID_FILE_NAME = "ema_crossover.pid"
 
 
 def require_python() -> None:
@@ -672,6 +674,83 @@ def request_shutdown(signum: int, _frame: Any) -> None:
 def install_signal_handlers() -> None:
     signal.signal(signal.SIGINT, request_shutdown)
     signal.signal(signal.SIGTERM, request_shutdown)
+
+
+def pid_file_path(cfg: AppConfig) -> Path:
+    """Return this strategy's PID file under its own runtime directory."""
+
+    return Path(cfg.runtime_dir) / PID_FILE_NAME
+
+
+def process_is_running(pid: int) -> bool:
+    """Return True when a process ID is currently alive."""
+
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def read_pid_payload(path: Path) -> dict[str, Any] | None:
+    """Read the JSON PID payload written by this strategy."""
+
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def acquire_pid_file(cfg: AppConfig) -> Path:
+    """Claim this strategy's PID file, replacing only a stale previous run."""
+
+    path = pid_file_path(cfg)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        payload = read_pid_payload(path) or {}
+        try:
+            existing_pid = int(payload.get("pid", 0))
+        except (TypeError, ValueError):
+            existing_pid = 0
+        existing_main = str(payload.get("main_path", ""))
+        if (
+            existing_pid
+            and existing_pid != os.getpid()
+            and process_is_running(existing_pid)
+            and existing_main == str(PROJECT_MAIN)
+        ):
+            raise RuntimeError(
+                "This strategy is already running as PID "
+                f"{existing_pid}. Stop it with `python stop.py` in {PROJECT_MAIN.parent}."
+            )
+    payload = {
+        "pid": os.getpid(),
+        "main_path": str(PROJECT_MAIN),
+        "strategy": STRATEGY_NAME,
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    LOGGER.info("Wrote strategy PID file %s for PID %s", path, os.getpid())
+    return path
+
+
+def release_pid_file(path: Path) -> None:
+    """Remove the PID file only if it still belongs to this process."""
+
+    payload = read_pid_payload(path) if path.exists() else None
+    if not payload:
+        return
+    try:
+        owner_pid = int(payload.get("pid", 0))
+    except (TypeError, ValueError):
+        owner_pid = 0
+    if owner_pid == os.getpid():
+        try:
+            path.unlink()
+        except OSError:
+            LOGGER.warning("Could not remove PID file %s", path)
 
 
 # ---------------------------------------------------------------------------
@@ -2622,7 +2701,9 @@ def main() -> int:
             print("Credentials are placeholders; instrument resolution was skipped.")
         return 0
 
+    pid_path: Path | None = None
     try:
+        pid_path = acquire_pid_file(cfg)
         instruments = build_universe(cfg)
         gateway = DhanGateway(cfg)
         if cfg.trading_mode == "BACKTEST":
@@ -2637,6 +2718,9 @@ def main() -> int:
         LOGGER.error("Fatal error: %s", exc)
         LOGGER.debug(traceback.format_exc())
         return 1
+    finally:
+        if pid_path is not None:
+            release_pid_file(pid_path)
     LOGGER.info("Application exit")
     return 0
 

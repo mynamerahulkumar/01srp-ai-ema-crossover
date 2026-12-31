@@ -4,7 +4,7 @@ Independent Python + DhanHQ rule-based trading application for **NSE cash equiti
 
 This README is the operating guide. It also contains a complete copy of the strategy prompt and the master common prompt used to build the application.
 
-**Do not commit `.env`.** Copy `.env.example` to `.env` and keep real credentials only in `.env`. `.gitignore` excludes `.env`. Never paste real access tokens into chat, logs, or documentation.
+**Do not commit `.env`.** Copy `env.example` to `.env` and keep real credentials only in `.env`. `.gitignore` excludes `.env`. Never paste real access tokens into chat, logs, or documentation.
 
 Backtest, paper, and live results are **not claimed** here. Those checks are reported only after they are actually run.
 
@@ -159,7 +159,7 @@ All application code is in `main.py`.
 | Risk and costs | `position_size`, `reject_new_entry_reason`, `estimate_charges` | Sizing, daily/trade/position limits, estimated charges |
 | Instruments | `download_index_constituents`, `load_security_master_rows`, `resolve_nse_equity`, `build_universe` | Official NIFTY lists plus verified Dhan security IDs |
 | Broker | `DhanGateway` | Documented DhanHQ SDK calls; order methods refuse non-LIVE modes |
-| Persistence | `save_state`, `load_state` | PAPER/LIVE recovery from the configurable runtime path |
+| Persistence | `save_state`, `load_state`, `acquire_pid_file`, `release_pid_file` | PAPER/LIVE recovery and a project-specific PID file used by `stop.py` |
 | BACKTEST | `run_backtest` | Genuine Dhan history, next-bar entries, full performance report |
 | PAPER/LIVE | `run_paper_or_live` | Live candles/quotes, simulated fills in PAPER, confirmed broker orders in LIVE |
 | LIVE safety | `confirm_live_startup`, `reconcile_live_startup`, `wait_for_fill`, `place_protective_stop` | Terminal confirmation, restart reconciliation, timeout recovery, protective stops |
@@ -281,7 +281,7 @@ Percentages are based on **current equity**.
 | `SEBI_PERCENT` | `0.0001` | Estimated SEBI charge. |
 | `STAMP_DUTY_BUY_PERCENT` | `0.003` | Estimated stamp duty on buys. |
 | `GST_PERCENT` | `18.0` | GST on brokerage + exchange + SEBI. |
-| `RUNTIME_DIR` | `/tmp/ema_crossover_runtime` | Created only when the app starts. |
+| `RUNTIME_DIR` | `/tmp/ema_crossover_runtime` | Created only when the app starts. Also holds `ema_crossover.pid` for this strategy only. |
 | `RUNTIME_STATE_PATH` | `/tmp/ema_crossover_runtime/state.json` | PAPER/LIVE recovery file. |
 | `LOG_FILE_PATH` | `/tmp/ema_crossover_runtime/ema_crossover.log` | Optional rotating log. Leave empty to disable file logging. |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`. |
@@ -485,7 +485,7 @@ python main.py
 ```
 
 3. Confirm the startup banner: `PAPER MODE - NO REAL ORDERS WILL BE PLACED`.
-4. Stop with `Ctrl+C`. PAPER state is saved to `RUNTIME_STATE_PATH`.
+4. Stop with `Ctrl+C`, or from another terminal in this folder run `python stop.py`. PAPER state is saved to `RUNTIME_STATE_PATH`.
 
 ### J7. Live trade locally
 
@@ -501,19 +501,23 @@ python main.py
 ```
 
 5. Type `LIVE` when prompted.
-6. Watch order and position logs. Stop with `Ctrl+C`. Open positions are not automatically flattened by shutdown; manage them explicitly.
+6. Watch order and position logs. Stop with `Ctrl+C` or `python stop.py`. Open positions are not automatically flattened by shutdown; manage them explicitly.
 
 ### J8. Stop, restart, and update locally
 
-- Stop: `Ctrl+C` in the terminal running the app.
+- Stop this strategy only: `python stop.py` from this project folder. That command reads this project's PID file and does not stop another strategy running in another folder.
+- Stop from the same terminal: `Ctrl+C`.
 - Restart: activate `.venv` again and run `python main.py`.
 - Update: pull or replace the source files, keep `.env`, reinstall requirements if needed, then validate again.
+- `stop.py` does not place, cancel, or flatten broker orders.
 
 ---
 
 ## K. AWS Lightsail VM deployment, step by step
 
-Use Lightsail when the application must stay running during market hours. These steps follow the current Lightsail console flow: create an Ubuntu instance, attach a static IP, connect over SSH, then install the application.
+Use Lightsail when the application must stay running during market hours. The primary path below matches an Amazon Linux Lightsail instance and the `ec2-user` login. Ubuntu commands are listed only where they differ.
+
+If another strategy is running in a different folder on the same VM, start and stop this application only from `/opt/ema-crossover`. Use `python stop.py` in this folder. Do not use `pkill python` or `pkill main.py`.
 
 ### K1. Create the Lightsail instance
 
@@ -521,11 +525,13 @@ Use Lightsail when the application must stay running during market hours. These 
 2. Choose **Create instance**.
 3. Select an AWS Region. A region close to India reduces latency, but any region works if the static IP is later whitelisted on Dhan.
 4. Choose **Linux/Unix**.
-5. Choose **OS Only**, then **Ubuntu**.
+5. Choose **OS Only**, then **Amazon Linux**.
 6. Choose a plan with at least 1 GB RAM. 1 GB is the minimum target for this single-process app; 2 GB is more comfortable.
 7. Name the instance, for example `ema-crossover`.
 8. Choose **Create instance**.
 9. Wait until the instance state is **Running**.
+
+Ubuntu alternate: choose **Ubuntu** instead of Amazon Linux. The later SSH user is then `ubuntu`, and packages are installed with `apt`.
 
 ### K2. Attach a static IP
 
@@ -552,10 +558,10 @@ Local terminal method on macOS or Linux:
 
 ```bash
 chmod 400 /path/to/LightsailDefaultKey.pem
-ssh -i /path/to/LightsailDefaultKey.pem ubuntu@YOUR_LIGHTSAIL_STATIC_IP
+ssh -i /path/to/LightsailDefaultKey.pem ec2-user@YOUR_LIGHTSAIL_STATIC_IP
 ```
 
-The default Ubuntu username is `ubuntu`.
+The default Amazon Linux username is `ec2-user`. On Ubuntu, use `ubuntu@YOUR_LIGHTSAIL_STATIC_IP`.
 
 ### K4. Prepare the VM and install Python 3.10+
 
@@ -569,7 +575,7 @@ sudo dnf install -y python3.11 python3.11-pip
 python3.11 --version
 ```
 
-Ubuntu:
+Ubuntu alternate:
 
 ```bash
 sudo apt-get update
@@ -584,17 +590,19 @@ If `python3.11` is unavailable, install another interpreter that is 3.10 or newe
 From your local computer, copy the project files. Do not copy a local `.env` that already contains secrets if you prefer to create `.env` on the VM.
 
 ```bash
-ssh -i /path/to/LightsailDefaultKey.pem ubuntu@YOUR_LIGHTSAIL_STATIC_IP "mkdir -p /opt/ema-crossover"
+ssh -i /path/to/LightsailDefaultKey.pem ec2-user@YOUR_LIGHTSAIL_STATIC_IP "mkdir -p /opt/ema-crossover"
 scp -i /path/to/LightsailDefaultKey.pem \
-  main.py requirements.txt README.md .env.example \
-  ubuntu@YOUR_LIGHTSAIL_STATIC_IP:/opt/ema-crossover/
+  main.py stop.py requirements.txt README.md env.example .gitignore \
+  ec2-user@YOUR_LIGHTSAIL_STATIC_IP:/opt/ema-crossover/
 ```
 
 If you already created a local `.env`, you may copy it separately and then lock it down:
 
 ```bash
-scp -i /path/to/LightsailDefaultKey.pem .env ubuntu@YOUR_LIGHTSAIL_STATIC_IP:/opt/ema-crossover/.env
+scp -i /path/to/LightsailDefaultKey.pem .env ec2-user@YOUR_LIGHTSAIL_STATIC_IP:/opt/ema-crossover/.env
 ```
+
+On Ubuntu, replace `ec2-user` with `ubuntu` in both commands. If another strategy already uses `/opt/ema-crossover`, choose a different directory for this app and keep using that directory for start and stop.
 
 ### K6. Install and configure on the VM
 
@@ -605,10 +613,12 @@ source .venv/bin/activate
 python --version
 pip install --upgrade pip
 pip install -r requirements.txt
-cp -n .env.example .env
+cp -n env.example .env
 chmod 600 .env
 nano .env
 ```
+
+Confirm `python --version` reports 3.10 or newer before continuing.
 
 In `.env`:
 
@@ -622,6 +632,8 @@ RUNTIME_STATE_PATH=/opt/ema-crossover/runtime/state.json
 LOG_FILE_PATH=/opt/ema-crossover/runtime/ema_crossover.log
 ```
 
+Give every strategy on the VM its own `RUNTIME_DIR`. `stop.py` uses this path to find only this strategy's PID file.
+
 4. Save the file.
 
 ### K7. Validate, backtest, then paper trade
@@ -634,6 +646,18 @@ python main.py --validate
 
 Then set `TRADING_MODE=BACKTEST` and run `python main.py`. After reviewing the report, set `TRADING_MODE=PAPER` and run `python main.py` during market hours.
 
+To keep PAPER running after SSH disconnects:
+
+```bash
+sudo dnf install -y tmux
+tmux new -s ema-crossover
+cd /opt/ema-crossover
+source .venv/bin/activate
+python main.py
+```
+
+Detach with `Ctrl+B`, then `D`. Reattach later with `tmux attach -t ema-crossover`.
+
 ### K8. Whitelist the Lightsail IP before LIVE
 
 1. Copy the Lightsail static IP.
@@ -643,7 +667,7 @@ Then set `TRADING_MODE=BACKTEST` and run `python main.py`. After reviewing the r
 
 ### K9. Enable LIVE on Lightsail
 
-LIVE requires an interactive terminal confirmation. Start it over SSH, not from an unattended boot script.
+LIVE requires an interactive terminal confirmation. Start it over SSH, not from an unattended boot script. Do this only after local and VM `--validate` have succeeded.
 
 1. SSH into the VM.
 2. Edit `.env`: set `TRADING_MODE=LIVE` and `LIVE_TRADING_CONFIRMATION=YES`.
@@ -656,11 +680,35 @@ python main.py
 ```
 
 4. Type `LIVE` when prompted.
-5. Keep the SSH session open, or use a terminal multiplexer such as `tmux` if it is installed. Do not assume a closed laptop will keep an ordinary SSH process alive.
+5. Keep the SSH session open, or use `tmux` as in K7. Do not assume a closed laptop will keep an ordinary SSH process alive.
 
-### K10. Optional systemd service for PAPER or BACKTEST
+### K10. Stop, restart, logs, and optional systemd
 
-LIVE needs a TTY confirmation, so do not start LIVE from this unattended unit.
+Stop only this strategy:
+
+```bash
+cd /opt/ema-crossover
+source .venv/bin/activate
+python stop.py
+```
+
+`stop.py` sends `SIGTERM` to the PID recorded for this folder's `main.py`. It does not stop another strategy in another folder, and it does not flatten open positions. After it returns, manage any remaining LIVE positions yourself.
+
+Restart:
+
+```bash
+cd /opt/ema-crossover
+source .venv/bin/activate
+python main.py
+```
+
+View the application log if file logging is enabled:
+
+```bash
+tail -f /opt/ema-crossover/runtime/ema_crossover.log
+```
+
+LIVE needs a TTY confirmation, so do not start LIVE from an unattended systemd unit. Optional PAPER or BACKTEST service for Amazon Linux:
 
 Create `/etc/systemd/system/ema-crossover.service`:
 
@@ -671,7 +719,7 @@ After=network.target
 
 [Service]
 Type=simple
-User=ubuntu
+User=ec2-user
 WorkingDirectory=/opt/ema-crossover
 Environment=PYTHONUNBUFFERED=1
 ExecStart=/opt/ema-crossover/.venv/bin/python /opt/ema-crossover/main.py
@@ -682,6 +730,8 @@ RestartSec=10
 WantedBy=multi-user.target
 ```
 
+On Ubuntu, set `User=ubuntu`.
+
 Start:
 
 ```bash
@@ -689,13 +739,15 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now ema-crossover.service
 ```
 
-Stop:
+Stop this service only:
 
 ```bash
 sudo systemctl stop ema-crossover.service
 ```
 
-Restart:
+You can also stop the same process with `python stop.py` from `/opt/ema-crossover`.
+
+Restart the service:
 
 ```bash
 sudo systemctl restart ema-crossover.service
@@ -722,13 +774,13 @@ free -m
 
 ### K11. Update and recover after a reboot
 
-1. Stop the service or the foreground process.
-2. Upload the new `main.py`, `requirements.txt`, and `README.md`.
+1. Stop this strategy with `python stop.py` or `sudo systemctl stop ema-crossover.service`.
+2. Upload the new `main.py`, `stop.py`, `requirements.txt`, and `README.md`.
 3. Keep the existing `.env`.
 4. Reinstall requirements if `requirements.txt` changed.
 5. Run `python main.py --validate`.
 6. Start PAPER or BACKTEST again.
-7. After a VM reboot, confirm the static IP is still attached, confirm the service or process is running, and inspect recovered PAPER/LIVE state before allowing new LIVE entries.
+7. After a VM reboot, confirm the static IP is still attached, confirm this strategy's process is running, and inspect recovered PAPER/LIVE state before allowing new LIVE entries.
 
 ---
 
@@ -816,6 +868,8 @@ Until those changes exist and a Cloud deploy actually succeeds, treat Dhan Cloud
 | Application restart | PAPER/LIVE reload `RUNTIME_STATE_PATH`. Confirm the file path is writable. |
 | Dependency installation | Use Python 3.10+, a virtual environment, and `pip install -r requirements.txt`. |
 | `invalid syntax (_super_order.py, line 54)` | The venv is running Python 3.9 or older. Recreate it with Python 3.10+ (`python3.11 -m venv .venv`) and reinstall requirements. |
+| `python stop.py` says this strategy is not running | Confirm you are in this project folder and that `RUNTIME_DIR` matches the running process. A missing or stale PID file means this strategy is already stopped. |
+| Stop command would affect another strategy | Run `python stop.py` only from this project folder. Do not use `pkill python` or `pkill main.py`. |
 | Memory problems | Reduce watchlist size, keep `CANDLE_BUFFER_SIZE` modest, and leave file logs bounded. |
 
 ---
@@ -829,11 +883,11 @@ python3.11 -m venv .venv
 source .venv/bin/activate
 python --version
 pip install -r requirements.txt
-cp .env.example .env
+cp env.example .env
 python main.py --validate
 ```
 
-Then set real Dhan credentials in `.env` and run the desired mode.
+Then set real Dhan credentials in `.env` and run the desired mode. Stop only this strategy with `python stop.py`.
 
 SDK methods used by this application are the documented DhanHQ methods recorded in the development skill and current DhanHQ documentation, including `DhanContext`, `dhanhq`, `fetch_security_list`, `intraday_minute_data`, quote methods, `get_fund_limits`, `margin_calculator`, `place_order`, `modify_order`, `cancel_order`, `get_order_by_id`, `get_order_list`, `get_trade_book`, and `get_positions`. The generated application does not require the skill directory at runtime.
 
