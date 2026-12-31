@@ -355,6 +355,7 @@ class AppConfig:
     limit_offset_percent: float
     protective_order_type: str
     poll_interval_seconds: float
+    status_interval_seconds: float
     max_data_age_seconds: float
     order_status_timeout_seconds: float
     order_status_poll_seconds: float
@@ -448,6 +449,7 @@ def load_config(env_path: str = ".env") -> AppConfig:
         limit_offset_percent=_env_float("LIMIT_OFFSET_PERCENT", "0.10"),
         protective_order_type=_env("PROTECTIVE_ORDER_TYPE", "STOP_LOSS").upper(),
         poll_interval_seconds=_env_float("POLL_INTERVAL_SECONDS", "15"),
+        status_interval_seconds=_env_float("STATUS_INTERVAL_SECONDS", "10"),
         max_data_age_seconds=_env_float("MAX_DATA_AGE_SECONDS", "30"),
         order_status_timeout_seconds=_env_float("ORDER_STATUS_TIMEOUT_SECONDS", "20"),
         order_status_poll_seconds=_env_float("ORDER_STATUS_POLL_SECONDS", "1"),
@@ -532,6 +534,8 @@ def validate_config(cfg: AppConfig) -> None:
         raise ConfigError("PROTECTIVE_ORDER_TYPE must be STOP_LOSS or STOP_LOSS_MARKET")
     if cfg.poll_interval_seconds < 1:
         raise ConfigError("POLL_INTERVAL_SECONDS must be >= 1")
+    if cfg.status_interval_seconds < 1:
+        raise ConfigError("STATUS_INTERVAL_SECONDS must be >= 1")
     if cfg.max_data_age_seconds <= 0:
         raise ConfigError("MAX_DATA_AGE_SECONDS must be > 0")
     if cfg.backtest_end < cfg.backtest_start:
@@ -569,6 +573,7 @@ def configuration_summary(cfg: AppConfig) -> str:
         f"Capital: {cfg.initial_capital:.2f}  risk/trade: {cfg.risk_per_trade}% of current equity",
         f"Max open positions: {cfg.max_open_positions}  max trades/day: {cfg.max_trades_per_day}",
         f"Product/order: {cfg.product_type} / {cfg.order_type}",
+        f"Status interval: {cfg.status_interval_seconds:.0f}s",
         f"Kill switch: {cfg.kill_switch}",
         f"Credentials present: {cfg.credentials_present}",
         f"Client ID: {_mask_client_id(cfg.client_id)}",
@@ -655,6 +660,121 @@ def in_entry_window(cfg: AppConfig, ts: datetime) -> bool:
 def past_eod_exit(cfg: AppConfig, ts: datetime) -> bool:
     local = ts.astimezone(IST)
     return local >= combine_ist(local.date(), cfg.eod_exit)
+
+
+def market_is_live(cfg: AppConfig, now: datetime) -> bool:
+    """Return True during the cash-market session on a trading day."""
+
+    local = now.astimezone(IST)
+    if not is_trading_day(cfg, local.date()):
+        return False
+    return combine_ist(local.date(), cfg.market_open) <= local < combine_ist(
+        local.date(), cfg.market_close
+    )
+
+
+def next_candle_close(now: datetime, timeframe_minutes: int) -> datetime:
+    """Return the next completed-candle boundary in IST."""
+
+    local = now.astimezone(IST).replace(microsecond=0)
+    step = max(int(timeframe_minutes), 1) * 60
+    elapsed = local.hour * 3600 + local.minute * 60 + local.second
+    next_elapsed = ((elapsed // step) + 1) * step
+    day_start = local.replace(hour=0, minute=0, second=0)
+    return day_start + timedelta(seconds=next_elapsed)
+
+
+def next_execution_text(cfg: AppConfig, now: datetime) -> str:
+    """Describe the next strategy evaluation opportunity. This is not a guaranteed fill."""
+
+    local = now.astimezone(IST)
+    if not is_trading_day(cfg, local.date()) or local < combine_ist(local.date(), cfg.trading_start):
+        return "WAITING FOR MARKET OPEN"
+    if past_eod_exit(cfg, local):
+        return "EOD EXIT WINDOW"
+    if not in_entry_window(cfg, local):
+        return "OUTSIDE ENTRY WINDOW"
+    nxt = next_candle_close(local, cfg.timeframe_minutes)
+    return f"NEXT CANDLE CHECK {nxt.strftime('%H:%M:%S')} IST"
+
+
+def color_enabled() -> bool:
+    if os.environ.get("NO_COLOR"):
+        return False
+    return sys.stdout.isatty()
+
+
+def paint(text: str, code: str) -> str:
+    if not color_enabled():
+        return text
+    return f"{code}{text}\033[0m"
+
+
+def pnl_text(value: float) -> str:
+    rendered = f"{value:+.2f}"
+    if value > 0:
+        return paint(rendered, "\033[92m")
+    if value < 0:
+        return paint(rendered, "\033[91m")
+    return rendered
+
+
+def print_status_block(
+    cfg: AppConfig,
+    state: PortfolioState,
+    last_prices: dict[str, float],
+    now: datetime,
+    live_quotes: bool,
+) -> None:
+    """Print a compact credential-safe status block. This function never places orders."""
+
+    mode = cfg.trading_mode
+    if mode == "LIVE":
+        mode_text = paint("LIVE", "\033[91m")
+    elif mode == "PAPER":
+        mode_text = paint("PAPER", "\033[93m")
+    else:
+        mode_text = paint("BACKTEST", "\033[96m")
+
+    if live_quotes:
+        market_live = market_is_live(cfg, now)
+        market_text = paint("LIVE", "\033[92m") if market_live else paint("CLOSED", "\033[91m")
+        next_text = next_execution_text(cfg, now)
+    else:
+        market_text = paint("NOT USED", "\033[96m")
+        next_text = "HISTORICAL REPLAY"
+
+    unrealized = 0.0
+    lines = [
+        paint("========== SRP STATUS ==========", "\033[96m"),
+        f"Strategy : {STRATEGY_NAME}",
+        f"Mode     : {mode_text}",
+        f"Market   : {market_text}",
+        f"Time     : {now.astimezone(IST).strftime('%Y-%m-%d %H:%M:%S')} IST",
+        f"Next     : {next_text}",
+    ]
+    if not state.positions:
+        lines.append("Position : NO OPEN POSITION")
+    else:
+        lines.append(paint("Positions:", "\033[95m"))
+        for symbol, position in state.positions.items():
+            ltp = last_prices.get(symbol, position.entry_price)
+            upnl = (ltp - position.entry_price) * position.quantity
+            unrealized += upnl
+            lines.append(
+                f"  {symbol} qty={position.quantity} entry={position.entry_price:.2f} "
+                f"ltp={ltp:.2f} uPnL={pnl_text(upnl)} "
+                f"stop={position.stop_price:.2f} target={position.target_price:.2f}"
+            )
+    lines.extend(
+        [
+            f"uPnL     : {pnl_text(unrealized)}",
+            f"rPnL     : {pnl_text(state.realized_net)}",
+            f"Equity   : {state.equity:.2f}",
+            paint("================================", "\033[96m"),
+        ]
+    )
+    print("\n".join(lines), flush=True)
 
 
 def kill_switch_active(cfg: AppConfig) -> bool:
@@ -1939,6 +2059,7 @@ def run_backtest(cfg: AppConfig, gateway: DhanGateway, instruments: list[Instrum
 
     LOGGER.info("Starting BACKTEST. Broker order methods are disabled.")
     state = new_state(cfg)
+    print_status_block(cfg, state, {}, now_ist(), live_quotes=False)
     instrument_map = {item.symbol: item for item in instruments}
     history: dict[str, list[Candle]] = {}
     warmup_start = cfg.backtest_start - timedelta(days=cfg.backtest_warmup_days)
@@ -2030,6 +2151,7 @@ def run_backtest(cfg: AppConfig, gateway: DhanGateway, instruments: list[Instrum
         cfg, state, instrument_map, last_prices, now_ist(), "BACKTEST_END"
     )
     mark_to_market(state, last_prices)
+    print_status_block(cfg, state, last_prices, now_ist(), live_quotes=False)
     report = performance_report(cfg, state)
     print(report)
     LOGGER.info("BACKTEST finished with %s closed trades", len(state.closed_trades))
@@ -2481,32 +2603,57 @@ def run_paper_or_live(
         symbol: (buf[-1].ts.isoformat() if buf else "")
         for symbol, buf in buffers.items()
     }
+    last_prices: dict[str, float] = {}
+    last_status_print = 0.0
+    last_strategy_run = 0.0
+    loop_sleep = min(cfg.poll_interval_seconds, cfg.status_interval_seconds)
 
     while not SHUTDOWN_REQUESTED:
         now = now_ist()
         reset_session_counters(state, now.date().isoformat())
-        if not is_trading_day(cfg, now.date()):
-            LOGGER.info("Non-trading day %s; sleeping", now.date())
-            time.sleep(min(cfg.poll_interval_seconds * 4, 60))
-            continue
-
-        try:
-            quotes = gateway.quote_snapshot(instruments)
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.error("Quote retrieval failed: %s", exc)
-            time.sleep(cfg.poll_interval_seconds)
-            continue
-
-        last_prices: dict[str, float] = {}
+        trading_day = is_trading_day(cfg, now.date())
+        status_due = (time.time() - last_status_print) >= cfg.status_interval_seconds
+        strategy_due = (time.time() - last_strategy_run) >= cfg.poll_interval_seconds
+        quotes: dict[str, dict[str, Any]] = {}
         fresh_map: dict[str, bool] = {}
-        for instrument in instruments:
-            quote = quotes.get(instrument.symbol) or {}
-            ltp = quote.get("last_price") or quote.get("LTP") or quote.get("ltp")
-            if ltp is None:
-                fresh_map[instrument.symbol] = False
-                continue
-            last_prices[instrument.symbol] = float(ltp)
-            fresh_map[instrument.symbol] = quote_fresh(quote, cfg)
+
+        if trading_day and (status_due or strategy_due):
+            try:
+                quotes = gateway.quote_snapshot(instruments)
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.error("Quote retrieval failed: %s", exc)
+                quotes = {}
+            for instrument in instruments:
+                quote = quotes.get(instrument.symbol) or {}
+                ltp = quote.get("last_price") or quote.get("LTP") or quote.get("ltp")
+                if ltp is None:
+                    fresh_map[instrument.symbol] = False
+                    continue
+                last_prices[instrument.symbol] = float(ltp)
+                fresh_map[instrument.symbol] = quote_fresh(quote, cfg)
+
+        if trading_day and not strategy_due:
+            mark_to_market(state, last_prices)
+            if status_due:
+                print_status_block(cfg, state, last_prices, now, live_quotes=True)
+                last_status_print = time.time()
+            time.sleep(loop_sleep)
+            continue
+        elif not quotes and strategy_due:
+            mark_to_market(state, last_prices)
+            if status_due:
+                print_status_block(cfg, state, last_prices, now, live_quotes=True)
+                last_status_print = time.time()
+            time.sleep(loop_sleep)
+            continue
+
+        if not trading_day:
+            mark_to_market(state, last_prices)
+            if status_due:
+                print_status_block(cfg, state, last_prices, now, live_quotes=True)
+                last_status_print = time.time()
+            time.sleep(loop_sleep)
+            continue
 
         refresh_due = (time.time() - last_history_refresh) >= max(
             cfg.poll_interval_seconds, float(cfg.timeframe_minutes * 60)
@@ -2659,9 +2806,13 @@ def run_paper_or_live(
 
         mark_to_market(state, last_prices)
         save_state(cfg, state)
+        last_strategy_run = time.time()
         if past_eod_exit(cfg, now) and not state.positions:
             LOGGER.info("Session complete and flat. Continuing to monitor until shutdown.")
-        time.sleep(cfg.poll_interval_seconds)
+        if (time.time() - last_status_print) >= cfg.status_interval_seconds:
+            print_status_block(cfg, state, last_prices, now_ist(), live_quotes=True)
+            last_status_print = time.time()
+        time.sleep(loop_sleep)
 
     save_state(cfg, state)
     print(performance_report(cfg, state))

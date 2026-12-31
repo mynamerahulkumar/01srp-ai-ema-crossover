@@ -261,7 +261,8 @@ Percentages are based on **current equity**.
 | `ORDER_TYPE` | `LIMIT` | `LIMIT`, `MARKET` | Entry/exit order type. MARKET orders may be converted by Dhan to limit orders with MPP. |
 | `LIMIT_OFFSET_PERCENT` | `0.10` | `>= 0` | LIMIT price offset from LTP. |
 | `PROTECTIVE_ORDER_TYPE` | `STOP_LOSS` | `STOP_LOSS`, `STOP_LOSS_MARKET` | LIVE protective exit type. |
-| `POLL_INTERVAL_SECONDS` | `15` | `>= 1` | PAPER/LIVE loop interval. |
+| `POLL_INTERVAL_SECONDS` | `15` | `>= 1` | PAPER/LIVE strategy loop interval. |
+| `STATUS_INTERVAL_SECONDS` | `10` | `>= 1` | Console live-status refresh interval. Shows mode, market state, positions, PnL, and next execution time. |
 | `MAX_DATA_AGE_SECONDS` | `30` | `> 0` | Maximum quote age in seconds. |
 | `ORDER_STATUS_TIMEOUT_SECONDS` | `20` | `> 0` | LIVE fill-wait timeout before reconciliation. |
 | `ORDER_STATUS_POLL_SECONDS` | `1` | `> 0` | LIVE order-status poll interval. |
@@ -372,6 +373,8 @@ PAPER MODE - NO REAL ORDERS WILL BE PLACED
 
 PAPER recovers virtual positions from `RUNTIME_STATE_PATH` after a restart. Simulated fills use LTP plus configured slippage after a completed-candle signal. Stop and target can also be triggered by subsequent LTP updates.
 
+While PAPER or LIVE is running, the console prints a status block every `STATUS_INTERVAL_SECONDS` (default 10). The block shows mode, whether the market is LIVE or CLOSED, open positions, unrealized and realized PnL, equity, and the next candle-check time. Colors are used on a TTY and are disabled when `NO_COLOR` is set. Status output never includes credentials.
+
 ---
 
 ## I. Live trading guide
@@ -404,7 +407,7 @@ Use this path for development, validation, BACKTEST, and PAPER on your own compu
 
 ### J1. Prerequisites
 
-1. Python 3.10 or newer.
+1. Python 3.10 or newer. Use Python 3.11 when available, and create the virtual environment with `python3.11 -m venv .venv`.
 2. A Dhan account with DhanHQ API access.
 3. An active Data API plan if you will fetch history, quotes, or run PAPER/BACKTEST.
 4. For LIVE only: static IP whitelisting on the Dhan account.
@@ -423,14 +426,14 @@ macOS or Linux:
 
 ```bash
 cd /path/to/01srp-ai-ema-crossover
-python3 --version
-# Python must be 3.10 or newer. If python3 is 3.9, use python3.11 instead.
-python3 -m venv .venv
+python3.11 --version
+# Python must be 3.10 or newer. Create the virtual environment with Python 3.11.
+python3.11 -m venv .venv
 source .venv/bin/activate
 python --version
 pip install --upgrade pip
 pip install -r requirements.txt
-cp .env.example .env
+cp env.example .env
 chmod 600 .env
 ```
 
@@ -485,7 +488,8 @@ python main.py
 ```
 
 3. Confirm the startup banner: `PAPER MODE - NO REAL ORDERS WILL BE PLACED`.
-4. Stop with `Ctrl+C`, or from another terminal in this folder run `python stop.py`. PAPER state is saved to `RUNTIME_STATE_PATH`.
+4. Watch the repeating status block for market state, positions, PnL, and next execution time.
+5. Stop with `Ctrl+C`, or from another terminal in this folder run `python stop.py`. PAPER state is saved to `RUNTIME_STATE_PATH`.
 
 ### J7. Live trade locally
 
@@ -584,6 +588,12 @@ python3.11 --version
 ```
 
 If `python3.11` is unavailable, install another interpreter that is 3.10 or newer and use that binary for the virtualenv.
+
+After Python 3.11 is installed, create the virtual environment with:
+
+```bash
+python3.11 -m venv .venv
+```
 
 ### K5. Upload the application
 
@@ -1665,7 +1675,7 @@ Include:
 3. Install system dependencies.
 4. Install Python 3.10 or newer.
 5. Upload the four required files.
-6. Create a Python virtual environment.
+6. Create a Python virtual environment with `python3.11 -m venv .venv`.
 7. Activate the environment.
 8. Install requirements.
 9. Configure `.env` securely.

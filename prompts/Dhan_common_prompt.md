@@ -238,8 +238,11 @@ All relevant strategy parameters must be configurable, including:
 - Maximum trades.
 - Watchlist.
 - Position limits.
+- Console status refresh interval.
 
 The strategy-specific prompt defines which settings apply.
+
+`.env` must include `STATUS_INTERVAL_SECONDS`, default `10`. PAPER and LIVE must refresh a console status block on that interval.
 
 # 5. THREE INDEPENDENT EXECUTION MODES
 
@@ -591,6 +594,11 @@ Requirements:
 - Provide clear error messages.
 - Use graceful shutdown on SIGINT and SIGTERM.
 - Write a project-specific PID file under this application's own `RUNTIME_DIR` while `main.py` is running, and remove it on clean exit. If a live process already owns that PID file, refuse to start a second copy of this strategy.
+- In PAPER and LIVE, print a compact console status block every `STATUS_INTERVAL_SECONDS`. The block must show trading mode (`BACKTEST`, `PAPER` or `LIVE`), whether the market is live or closed, strategy positions, realized and unrealized P&L, and the next execution or candle-check time.
+- BACKTEST must show BACKTEST mode and must not fetch live quotes for that status block.
+- The CLI may use ANSI sci-fi colors, with a no-color fallback when stdout is not a TTY or `NO_COLOR` is set.
+- Status output must never include credentials, access tokens or an unmasked client ID.
+- Status display is read-only. It must not place, modify or cancel orders.
 
 # 13. LOW-MEMORY ARCHITECTURE
 
@@ -600,7 +608,7 @@ Target memory usage below 500–600 MB wherever practical.
 
 Requirements:
 
-- Python 3.10 or newer. Do not assume `python3` is new enough. On Amazon Linux Lightsail, `python3` is often 3.9; install Python 3.11 and create the virtual environment with that binary. `requirements.txt` must be installable on Python 3.10+.
+- Python 3.10 or newer. Do not assume `python3` is new enough. On Amazon Linux Lightsail, `python3` is often 3.9; install Python 3.11 and create the virtual environment with `python3.11 -m venv .venv`. `requirements.txt` must be installable on Python 3.10+.
 - Single-process architecture.
 - No multiprocessing.
 - No heavy frameworks.
@@ -610,7 +618,9 @@ Requirements:
 - Efficient indicator calculations.
 - Minimal API polling.
 - Configurable polling interval.
+- Configurable console status interval, default 10 seconds.
 - Reuse market data when possible.
+- Keep the status display single-process and stdlib-only so the application still runs on a 1 GB RAM VM.
 - Bounded logs.
 - Graceful shutdown.
 - Avoid memory leaks.
@@ -751,7 +761,7 @@ Include:
 3. Install system dependencies.
 4. Install Python 3.10 or newer.
 5. Upload the required application files, including `.env.example`, `.gitignore` and `stop.py`. Do not upload a real `.env` unless the user chooses to copy it separately.
-6. Create a Python virtual environment.
+6. Create a Python virtual environment with `python3.11 -m venv .venv`.
 7. Activate the environment.
 8. Install requirements.
 9. Configure `.env` securely.
@@ -773,7 +783,7 @@ Use actual commands and explain each step.
 
 Document both Ubuntu (`ubuntu`, `apt`) and Amazon Linux (`ec2-user`, `dnf`). SSH, upload and run commands must use the actual OS user. If `python3 --version` is 3.9, install Python 3.11 and create the virtual environment with `python3.11 -m venv .venv`. Do not start LIVE on the VM until local `--validate` has succeeded on Python 3.10 or newer.
 
-README must also include complete step-by-step AWS Lightsail instructions, not only a generic Linux VM outline. Those Lightsail steps must cover instance creation, static IP, SSH with the actual OS user, Python 3.11 virtualenv, upload, `.env` configuration, `--validate`, BACKTEST, PAPER, LIVE confirmation, start, stop with `python stop.py`, restart, logs and reboot recovery. Keep the existing local and Dhan Cloud README requirements.
+README must also include complete step-by-step AWS Lightsail instructions, not only a generic Linux VM outline. Those Lightsail steps must cover instance creation, static IP, SSH with the actual OS user, Python 3.11 install, `python3.11 -m venv .venv`, upload, `.env` configuration, `--validate`, BACKTEST, PAPER, LIVE confirmation, start, stop with `python stop.py`, restart, logs and reboot recovery. Local README install steps must also include `python3.11 -m venv .venv`. Keep the existing local and Dhan Cloud README requirements.
 
 ## K. Dhan Cloud Verification
 
@@ -963,4 +973,6 @@ create env.example with env exact values without api keys and secret values
 add gitignore file
 env.example should be commited in github don't add in gitignore
 readme should have also all the step for running in local , aws lightsail vm or dhan cloud step by step
-create stop.py which can stop this algo strategy only which run on main.py there could also another strategy running in another folder 
+include python3.11 -m venv .venv in the local and Lightsail install steps
+create stop.py which can stop this algo strategy only which run on main.py there could also another strategy running in another folder
+every 10 second fetch live status and show in console with strategy position, pnl and when it will get executed; this interval must be configurable from .env; show sci-fi CLI colors; show market live or closed; show BACKTEST, PAPER or LIVE mode; keep credentials hidden; keep the app able to run on a 1 GB RAM VM 
